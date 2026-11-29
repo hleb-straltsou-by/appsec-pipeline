@@ -16,6 +16,7 @@ tooling required.
 | DAST, passive (PR) | OWASP ZAP: crawler baseline + API scan in safe mode (`-S`) over `api/openapi.yaml` | ✅ |
 | DAST, active (nightly) | OWASP ZAP API scan with attack payloads → tracking issue | ✅ |
 | Custom rule | `query-without-tenant-filter` (cross-tenant BOLA), with its own tests | ✅ |
+| Rule curation | Duplicates and context false positives excluded with reasons: 10 → 2 findings | ✅ |
 
 Findings from every tool go to **Security → Code scanning** as SARIF.
 
@@ -79,6 +80,23 @@ that: a parameterised `SELECT ... WHERE id = ?` is perfectly safe SQL and still 
 - **Known limits (false negatives):** checks string literals only — a query built in a variable or f-string (VULN-1) is
   not inspected; it checks that *a* tenant filter exists, not that the tenant comes from the verified token; the list of
   tenant-owned tables is maintained by hand. Stronger enforcement sits below the code: RLS, scoped DB credentials.
+
+## Rule curation: one finding per bug
+
+`p/default` reported **10 findings for 2 bugs**: Django, SQLAlchemy and generic "audit" rules fired on the same lines as
+the Flask taint rules, plus a false positive on `app.run(host="0.0.0.0")`. Rolled out to many teams, that reads as "the
+scanner is dumb" and gets the check switched off.
+
+- **Policy:** keep the base pack for coverage, remove duplicates per bug class — one rule, the highest-confidence one
+  (taint-based beats pattern-only "audit" rules) — and remove false positives that are wrong *in our context*.
+- **The list lives in the repo:** `semgrep-rules/excluded-rules.txt`, one rule per line **with a reason**, passed as
+  `--exclude-rule`. Reviewable in a PR like any other code; revisit when the framework or the rule pack changes.
+- **Result:** 10 → **2 findings** (SQL injection, command injection), the fixed endpoints still clean, the custom rule
+  still active. A new SQL injection is still caught by the Flask taint rule.
+- **Accepted exceptions stay accepted:** Semgrep keeps `nosemgrep` findings in SARIF with a `suppressions` field, and code
+  scanning showed them as open alerts. The workflow drops suppressed results before upload (3 → 2 on this repo).
+- **Trade-off:** every exclusion is a blind spot if the stack changes (e.g. someone adds SQLAlchemy). That's why each
+  line names the reason — when the reason stops being true, the line goes.
 
 ## Exercise: does the gate work?
 
