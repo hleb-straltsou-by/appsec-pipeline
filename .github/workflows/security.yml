@@ -52,14 +52,26 @@ jobs:
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
+          # Curated rule set: p/default + own rules, minus the exclusions listed with reasons
+          EXCLUDES=$(grep -v '^\s*#' semgrep-rules/excluded-rules.txt | awk 'NF {printf "--exclude-rule %s ", $1}')
+          echo "Excluded rules: $(echo "$EXCLUDES" | grep -o -- '--exclude-rule' | wc -l)"
           if [ -n "$BASE_SHA" ]; then
             echo "Pull request: reporting only findings introduced after $BASE_SHA; new findings fail the check"
-            semgrep scan --config p/default --config semgrep-rules/ --exclude semgrep-rules --metrics=off --error \
+            semgrep scan --config p/default --config semgrep-rules/ --exclude semgrep-rules $EXCLUDES --metrics=off --error \
               --baseline-commit "$BASE_SHA" --sarif-output=semgrep.sarif
           else
             echo "Full scan: report everything, don't fail"
-            semgrep scan --config p/default --config semgrep-rules/ --exclude semgrep-rules --metrics=off --sarif-output=semgrep.sarif
+            semgrep scan --config p/default --config semgrep-rules/ --exclude semgrep-rules $EXCLUDES --metrics=off --sarif-output=semgrep.sarif
           fi
+
+      - name: Drop suppressed results (nosemgrep) from the SARIF
+        if: always()
+        run: |
+          # Semgrep keeps nosemgrep'd findings in SARIF with a "suppressions" field; code scanning would still show
+          # them as open alerts. An accepted exception must not come back as an alert.
+          before=$(jq '[.runs[].results[]] | length' semgrep.sarif)
+          jq '.runs[].results |= map(select((.suppressions // []) | length == 0))' semgrep.sarif > s.tmp && mv s.tmp semgrep.sarif
+          echo "SARIF results: $before -> $(jq '[.runs[].results[]] | length' semgrep.sarif)"
 
       - name: Upload to code scanning
         if: always()

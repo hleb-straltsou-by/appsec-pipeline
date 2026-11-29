@@ -1,0 +1,16 @@
+# Registry rules excluded from p/default, one per line: <rule id>  # <reason>
+# Policy: one rule per bug class, the highest-confidence one (taint-based > pattern "audit" rules).
+# Every exclusion needs a reason; review this list when the framework or the rule pack changes.
+#
+# SQL injection — keep python.flask.security.injection.tainted-sql-string (taint from a Flask request to SQL)
+python.django.security.injection.sql.sql-injection-using-db-cursor-execute.sql-injection-db-cursor-execute  # Django rule; we use Flask; duplicate of the Flask taint rule
+python.django.security.injection.tainted-sql-string.tainted-sql-string  # Django twin of the Flask taint rule; same line, same bug
+python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query  # SQLAlchemy rule; we use sqlite3; duplicate
+python.lang.security.audit.formatted-sql-query.formatted-sql-query  # audit (no taint): fires on any formatted SQL; the taint rule covers the real case
+#
+# Command injection — keep python.flask.security.injection.subprocess-injection (taint from a Flask request to subprocess)
+python.lang.security.dangerous-subprocess-use.dangerous-subprocess-use  # duplicate of the Flask taint rule on the same call
+python.lang.security.audit.subprocess-shell-true.subprocess-shell-true  # audit: shell=True without taint; same call as the taint finding
+#
+# False positives in our context
+python.flask.security.audit.app-run-param-config.avoid_app_run_with_bad_host  # host=0.0.0.0 is required inside a container; exposure is controlled by the port mapping / ingress
