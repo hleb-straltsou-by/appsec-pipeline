@@ -5,11 +5,94 @@ tooling required.
 
 > ⚠️ `app/` is **deliberately vulnerable** (marked `VULN-1…6`). Don't deploy it. The secret in it is fake.
 
-## Pipeline
+## Architecture
+
+```mermaid
+flowchart LR
+    PR["Pull request"] --> SEC
+    PUSH["Push to main"] --> SEC
+    CRON["Nightly 02:17 UTC"] --> NIGHT
+
+    subgraph SEC["security.yml — 4 jobs in parallel"]
+        direction TB
+        S["SAST<br/>Semgrep: rule tests, curated pack + own rules"]
+        G["Secrets<br/>gitleaks"]
+        I["Image<br/>build, Syft SBOM, Trivy image + config"]
+        D["DAST passive<br/>service in a container, ZAP crawler + OpenAPI"]
+    end
+
+    subgraph NIGHT["dast-nightly.yml"]
+        A["DAST active<br/>ZAP attacks every endpoint from the spec"]
+    end
+
+    SEC -->|"SARIF"| CS["Security tab:<br/>code scanning"]
+    SEC -->|"SBOM, ZAP reports"| ART["Run artifacts<br/>and job summary"]
+    SEC -->|"4 required checks"| RS{"Ruleset on main:<br/>PR only, no bypass"}
+    RS -->|"all green"| M["Merge"]
+    A -->|"High findings"| ISS["One living issue<br/>owner + SLA"]
+    A --> ART
+```
+
+### Stage map
+
+| Job | Triggers | Looks at | On a PR it checks | Fails when | Output | Time |
+|---|---|---|---|---|---|---|
+| SAST (Semgrep) | PR, push, manual | Source code | Changed files only, new findings only (`--baseline-commit`) | Own-rule tests fail; a new finding (PR only) | SARIF `semgrep` | ~30 s |
+| Secrets (gitleaks) | PR, push, manual | Git history | PR commits only (`base..head`) | A new secret (PR only) | SARIF `gitleaks` | ~15 s |
+| Image (Trivy + Syft SBOM) | PR, push, manual | Built image, Dockerfile | Whole image (CVEs don't come from a diff) | Fixable CRITICAL | SARIF `trivy-image`, `trivy-config`; SBOM artifact; SBOM rescan in summary | ~50 s |
+| DAST (ZAP baseline) | PR, push, manual | Running service, `api/openapi.yaml` | Every documented endpoint, passive only | A rule marked FAIL in `.zap/rules.tsv` | ZAP reports artifact; alert table in summary | ~1.5 min |
+| DAST (ZAP active API scan) | Nightly, manual | Throwaway container, spec | — | Never (results go to a ticket) | Issue (comment per night), report artifact | ~1.5 min |
+
+The four PR jobs run in parallel, so feedback on a PR arrives in about **1.5 minutes**.
+
+### Control points
+
+| Control | Where | What it enforces |
+|---|---|---|
+| Ruleset "main: security gate" | Repository settings | Changes to `main` only via PR; the 4 jobs above are **required**; no force push, no deletion; **no bypass, admins included** |
+| Required = job result | Ruleset | The job's own exit code decides, not GitHub's code scanning check (it passed a leaked key rated warning) |
+| Rule exclusions | `semgrep-rules/excluded-rules.txt` | Which registry rules are off, each with a reason |
+| DAST rule actions | `.zap/rules.tsv` | FAIL / WARN / IGNORE per ZAP rule, each with a reason |
+| Accepted exceptions | `# nosemgrep: <full rule id>` in code | Explicit, reviewed in the PR; dropped from SARIF so they don't return as alerts |
+
+### Permissions
+
+| Job | `GITHUB_TOKEN` | Why |
+|---|---|---|
+| Workflow default | `contents: read` | Nothing writes unless it has to |
+| SAST, Secrets, Image | + `security-events: write` | Upload SARIF |
+| DAST passive | `contents: read` only | Reports go to artifacts, not code scanning |
+| DAST active | + `issues: write` | Open or update the tracking issue |
+
+### Repository layout
+
+```
+app/                       demo service (deliberately vulnerable) + requirements
+api/openapi.yaml           the attack surface for DAST
+Dockerfile                 image scanned by Trivy, run for DAST
+semgrep-rules/             own rules + their tests + excluded-rules.txt
+.zap/rules.tsv             ZAP rule actions with reasons
+.github/workflows/
+  security.yml             PR / push pipeline (4 required jobs)
+  dast-nightly.yml         nightly active DAST → issue
+```
+
+### Adding a stage — checklist
+
+1. Pin the tool: actions by commit SHA, images by digest, binaries by version with a **14-day cooldown** and a checksum
+   check.
+2. Least privilege: start from `contents: read`, add only what the job needs.
+3. **Report everything, gate narrowly:** all findings to SARIF or artifacts; fail only on what a PR can cause and fix.
+4. On PRs judge only what the change adds (diff, baseline, PR commits); keep the job under ~2 minutes.
+5. Write every exclusion or rule action down with a reason, in the repo.
+6. Run in report-only mode first; make it a required check once the noise is understood.
+7. Prove it can fail: a test PR that should go red (see the exercise below). A check that can't go red protects nothing.
+
+## Stages built
 
 | Stage | Tool | Status |
 |---|---|---|
-| SAST | Semgrep (`p/default`) | ✅ |
+| SAST | Semgrep: `p/default` curated + own rules | ✅ |
 | Secrets | gitleaks (full git history) | ✅ |
 | Image + Dockerfile | Trivy (`image`, `config`) | ✅ |
 | SBOM | Syft (CycloneDX) → artifact; Trivy rescans the SBOM | ✅ |
