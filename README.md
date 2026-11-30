@@ -3,6 +3,9 @@
 A security pipeline for a small service, built step by step on GitHub Actions. Every check runs in CI — no local
 tooling required.
 
+**Rolling it out to an organisation:** [docs/rollout-30-teams.md](docs/rollout-30-teams.md) — how to take this pipeline to
+~30 teams so the checks are still switched on a month later (phases, gate policy, SLAs, exceptions, ownership, metrics).
+
 > ⚠️ `app/` is **deliberately vulnerable** (marked `VULN-1…6`). Don't deploy it. The secret in it is fake.
 
 ## Architecture
@@ -75,6 +78,7 @@ semgrep-rules/             own rules + their tests + excluded-rules.txt
 .github/workflows/
   security.yml             PR / push pipeline (4 required jobs)
   dast-nightly.yml         nightly active DAST → issue
+docs/rollout-30-teams.md   rollout playbook for an organisation
 ```
 
 ### Adding a stage — checklist
